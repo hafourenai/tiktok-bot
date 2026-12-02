@@ -75,6 +75,28 @@ def menu_content(section: str):
             "Sumber: ANTARA News, CNN Indonesia, dan The Guardian untuk kategori internasional."
         )
         rows = [back]
+    elif section == "scraper":
+        text = (
+            "🔎 <b>Riset Tempat &amp; Web Scraper</b>\n\n"
+            "Cari info tempat/kuliner/produk secara paralel atau bedah halaman web langsung "
+            "(ekstraksi deterministik JSON-LD, OpenGraph, alamat, jam buka, harga &amp; rating).\n\n"
+            "<b>Perintah:</b>\n"
+            "• <code>/riset [kota | ] target</code> — riset multi-sumber (bisa multi-baris)\n"
+            "• <code>/scrape &lt;url&gt;</code> — ekstrak 1 halaman web langsung\n"
+            "• <code>/scrape_history [jumlah]</code> — lihat riwayat tersimpan\n"
+            "• <code>/scrape_export [csv|json]</code> — unduh file hasil scraping\n"
+            "• <code>/scrape_clear</code> — hapus seluruh riwayat database\n"
+            "• <code>/batal</code> — batalkan mode input interaktif"
+        )
+        rows = [
+            [InlineKeyboardButton("🔍 Riset Tempat", callback_data="scraper:prompt_research"),
+             InlineKeyboardButton("🌐 Bedah URL", callback_data="scraper:prompt_direct")],
+            [InlineKeyboardButton("🕘 Riwayat", callback_data="scraper:history"),
+             InlineKeyboardButton("🗑️ Hapus Riwayat", callback_data="scraper:clear")],
+            [InlineKeyboardButton("📤 Export CSV", callback_data="scraper:export_csv"),
+             InlineKeyboardButton("📦 Export JSON", callback_data="scraper:export_json")],
+            back,
+        ]
     else:  # home
         text = (
             "✨ <b>Honey Assistant</b>\n\n"
@@ -86,6 +108,7 @@ def menu_content(section: str):
             [InlineKeyboardButton("🌤️ Cuaca", callback_data="menu:cuaca")],
             [InlineKeyboardButton("📑 Converter", callback_data="menu:converter")],
             [InlineKeyboardButton("📰 Berita", callback_data="menu:berita")],
+            [InlineKeyboardButton("🔎 Riset & Scraper", callback_data="menu:scraper")],
         ]
     return text, InlineKeyboardMarkup(rows)
 
@@ -109,6 +132,15 @@ def menu_commands(section: str):
         commands += [BotCommand("converter", "Panduan konversi dokumen")]
     elif section == "berita":
         commands += [BotCommand("berita", "Berita terbaru")]
+    elif section == "scraper":
+        commands += [
+            BotCommand("riset", "Riset tempat multi-sumber"),
+            BotCommand("scrape", "Bedah 1 URL langsung"),
+            BotCommand("scrape_history", "Riwayat scraping"),
+            BotCommand("scrape_export", "Export hasil scraping (CSV/JSON)"),
+            BotCommand("scrape_clear", "Hapus riwayat scraping"),
+            BotCommand("batal", "Batalkan input scraper"),
+        ]
     else:
         commands += [
             BotCommand("downloader", "Menu Downloader"),
@@ -116,5 +148,6 @@ def menu_commands(section: str):
             BotCommand("cuaca", "Prakiraan cuaca BMKG"),
             BotCommand("converter", "Menu Converter dokumen"),
             BotCommand("berita", "Menu Berita terbaru"),
+            BotCommand("scraper", "Menu Riset & Web Scraper"),
         ]
     return commands + [BotCommand("help", "Bantuan menu aktif")]

@@ -94,3 +94,24 @@ if NEWS_ENABLED and not NEWS_LLM_ALLOW_REMOTE:
             "NEWS_LLM_BASE_URL must use localhost/127.0.0.1 when NEWS_LLM_ALLOW_REMOTE=false. "
             "Set NEWS_LLM_ALLOW_REMOTE=true to allow remote endpoints."
         )
+
+SCRAPER_ENABLED = os.getenv("SCRAPER_ENABLED", "true").strip().lower() == "true"
+SCRAPER_DB_PATH = project_path(os.getenv("SCRAPER_DB_PATH", "data/scraper.db"))
+SCRAPER_DEFAULT_CITY = os.getenv("SCRAPER_DEFAULT_CITY", "Bandung").strip() or "Bandung"
+try:
+    SCRAPER_HTTP_TIMEOUT_SECONDS = float(os.getenv("SCRAPER_HTTP_TIMEOUT_SECONDS", "12"))
+    SCRAPER_TOTAL_TIMEOUT_SECONDS = float(os.getenv("SCRAPER_TOTAL_TIMEOUT_SECONDS", "90"))
+    SCRAPER_MAX_PAGE_BYTES = int(os.getenv("SCRAPER_MAX_PAGE_BYTES", str(2 * 1024 * 1024)))
+    SCRAPER_MAX_BATCH_TARGETS = int(os.getenv("SCRAPER_MAX_BATCH_TARGETS", "5"))
+    SCRAPER_CONCURRENCY = int(os.getenv("SCRAPER_CONCURRENCY", "3"))
+except ValueError as error:
+    raise RuntimeError("Konfigurasi numerik SCRAPER_* tidak valid") from error
+
+if (
+    SCRAPER_HTTP_TIMEOUT_SECONDS <= 0
+    or SCRAPER_TOTAL_TIMEOUT_SECONDS <= 0
+    or SCRAPER_MAX_PAGE_BYTES <= 0
+    or SCRAPER_MAX_BATCH_TARGETS < 1
+    or SCRAPER_CONCURRENCY < 1
+):
+    raise RuntimeError("Nilai konfigurasi SCRAPER_* harus lebih besar dari 0")

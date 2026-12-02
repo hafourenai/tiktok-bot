@@ -57,6 +57,14 @@ from config import (
     NEWS_SUMMARY_MODE,
     NEWS_EXTRACTIVE_MAX_SENTENCES,
     NEWS_EXTRACTIVE_MAX_WORDS,
+    SCRAPER_ENABLED,
+    SCRAPER_DB_PATH,
+    SCRAPER_DEFAULT_CITY,
+    SCRAPER_HTTP_TIMEOUT_SECONDS,
+    SCRAPER_TOTAL_TIMEOUT_SECONDS,
+    SCRAPER_MAX_PAGE_BYTES,
+    SCRAPER_MAX_BATCH_TARGETS,
+    SCRAPER_CONCURRENCY,
 )
 from discord_voice import DiscordVoiceMonitor
 from voice_export import export_period, format_duration
@@ -118,6 +126,27 @@ if NEWS_ENABLED:
         HAS_NEWS = False
 else:
     HAS_NEWS = False
+
+# Import Web Scraper Skill if enabled
+if SCRAPER_ENABLED:
+    try:
+        from src.scraper.handlers import (
+            cancel_scraper_prompt,
+            handle_scraper_prompt,
+            riset_command,
+            scrape_clear_command,
+            scrape_command,
+            scrape_export_command,
+            scrape_history_command,
+            scraper_callback,
+        )
+        from src.scraper.service import ScraperService
+        HAS_SCRAPER = True
+    except ImportError as e:
+        logger.warning("Web Scraper Skill failed to import: %s", e)
+        HAS_SCRAPER = False
+else:
+    HAS_SCRAPER = False
 
 
 load_dotenv()
@@ -389,6 +418,7 @@ async def weather_command(update, context):
         return
     context.user_data["weather_request"] = time.time()
     context.user_data.pop("weather_manual", None)
+    context.user_data.pop("scraper_prompt", None)
     await update.effective_message.reply_text(
         "🌦 <b>Cuaca Indonesia</b>\nPrakiraan resmi BMKG untuk wilayah Anda.\n\n"
         "<b>Input wilayah manual</b>\nPilih provinsi, kota/kabupaten, kecamatan, lalu kelurahan/desa.\n\n"
@@ -452,6 +482,7 @@ async def weather_manual_command(update, context):
         return
     context.user_data.pop("weather_request", None)
     context.user_data.pop("weather_manual", None)
+    context.user_data.pop("scraper_prompt", None)
     service = context.application.bot_data["weather_service"]
     try:
         rows = await service.regions(1)
@@ -583,6 +614,15 @@ async def cancel_weather(update, context):
     await update.effective_message.reply_text("Permintaan cuaca dibatalkan.", reply_markup=ReplyKeyboardRemove())
 
 
+async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_allowed(update):
+        await deny(update)
+        return
+    if HAS_SCRAPER and await cancel_scraper_prompt(update, context):
+        return
+    await cancel_weather(update, context)
+
+
 async def handle_weather_location(update, context):
     if not is_allowed(update):
         await deny(update)
@@ -666,6 +706,9 @@ async def show_menu(update, context, section):
     pending_manual = context.user_data.pop("weather_manual", None)
     if pending_location is not None or pending_manual is not None:
         await update.effective_message.reply_text("Permintaan lokasi dibatalkan.")
+    pending_scraper = context.user_data.pop("scraper_prompt", None)
+    if pending_scraper is not None:
+        await update.effective_message.reply_text("Sesi input scraper dibatalkan.")
     context.user_data["menu"] = section
     text, keyboard = menu_content(section)
     if update.callback_query:
@@ -1001,6 +1044,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if text == WEATHER_MANUAL_LABEL:
         await weather_manual_command(update, context)
         return
+    if HAS_SCRAPER and "scraper_prompt" in context.user_data:
+        if await handle_scraper_prompt(update, context):
+            return
     
      
     is_tiktok = is_tiktok_url(text)
@@ -1255,6 +1301,25 @@ async def post_init(application: Application) -> None:
             logger.info("News Skill initialized")
         except Exception as e:
             logger.exception("Failed to initialize News Skill")
+
+    # Initialize Web Scraper Skill if enabled
+    if HAS_SCRAPER:
+        try:
+            scraper_service = ScraperService(
+                db_path=str(SCRAPER_DB_PATH),
+                default_city=SCRAPER_DEFAULT_CITY,
+                http_timeout=SCRAPER_HTTP_TIMEOUT_SECONDS,
+                max_page_bytes=SCRAPER_MAX_PAGE_BYTES,
+                concurrency=SCRAPER_CONCURRENCY,
+            )
+            application.bot_data["scraper_service"] = scraper_service
+            application.bot_data["scraper_total_timeout"] = SCRAPER_TOTAL_TIMEOUT_SECONDS
+            application.bot_data["scraper_max_batch_targets"] = SCRAPER_MAX_BATCH_TARGETS
+            application.bot_data["scraper_default_city"] = SCRAPER_DEFAULT_CITY
+            application.bot_data["scraper_active_chats"] = set()
+            logger.info("Web Scraper Skill initialized")
+        except Exception as e:
+            logger.exception("Failed to initialize Web Scraper Skill")
     
     logger.info("Bot commands menu registered successfully")
 
@@ -1300,14 +1365,14 @@ def main() -> None:
     application.bot_data["discord_monitor"] = DiscordVoiceMonitor(store, DISCORD_GUILD_ID)
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("menu", start))
-    application.add_handler(CommandHandler(["downloader", "discord", "cuaca", "converter"], category_command))
-    application.add_handler(CallbackQueryHandler(menu_callback, pattern=r"^menu:(home|downloader|discord|cuaca|converter|berita)$"))
+    application.add_handler(CommandHandler(["downloader", "discord", "cuaca", "converter", "scraper"], category_command))
+    application.add_handler(CallbackQueryHandler(menu_callback, pattern=r"^menu:(home|downloader|discord|cuaca|converter|berita|scraper)$"))
     application.add_handler(CallbackQueryHandler(action_callback, pattern=r"^action:(stats|today|history|export|storage|cuaca|cuaca_manual)$"))
     application.add_handler(CallbackQueryHandler(convert_callback, pattern=r"^convert:"))
     application.add_handler(CallbackQueryHandler(weather_region_callback, pattern=r"^wr_"))
     application.add_handler(CommandHandler("cuaca", weather_command))
     application.add_handler(CommandHandler("cuaca_manual", weather_manual_command))
-    application.add_handler(CommandHandler("batal", cancel_weather))
+    application.add_handler(CommandHandler("batal", cancel_command))
     
     # Register News command with access control wrapper
     async def berita_command_with_access_check(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1320,6 +1385,36 @@ def main() -> None:
         application.add_handler(
             CommandHandler("berita", berita_command_with_access_check, block=False)
         )
+
+    # Register Web Scraper commands and callbacks with access control
+    async def scraper_callback_with_access_check(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        if not is_allowed(update):
+            if query:
+                await query.answer("Akses ditolak.", show_alert=True)
+            return
+        if not HAS_SCRAPER:
+            if query:
+                await query.answer("Layanan scraper sedang dinonaktifkan.", show_alert=True)
+            return
+        await scraper_callback(update, context)
+
+    application.add_handler(CallbackQueryHandler(scraper_callback_with_access_check, pattern=r"^scraper:"))
+
+    if HAS_SCRAPER:
+        def _wrap_scraper_handler(handler):
+            async def _wrapped(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+                if not is_allowed(update):
+                    await deny(update)
+                    return
+                await handler(update, context)
+            return _wrapped
+
+        application.add_handler(CommandHandler("riset", _wrap_scraper_handler(riset_command), block=False))
+        application.add_handler(CommandHandler("scrape", _wrap_scraper_handler(scrape_command), block=False))
+        application.add_handler(CommandHandler("scrape_history", _wrap_scraper_handler(scrape_history_command)))
+        application.add_handler(CommandHandler("scrape_export", _wrap_scraper_handler(scrape_export_command)))
+        application.add_handler(CommandHandler("scrape_clear", _wrap_scraper_handler(scrape_clear_command)))
     
     application.add_handler(MessageHandler(WEATHER_LOCATION_FILTER, handle_weather_location))
     application.add_handler(MessageHandler(filters.Document.ALL, handle_document))

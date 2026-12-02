@@ -64,9 +64,10 @@ def test_menu_navigation_updates_commands():
         await show_menu(update, context, "home")
         keyboard = message.reply_text.call_args.kwargs["reply_markup"]
         assert [row[0].text for row in keyboard.inline_keyboard] == [
-            "📥 Downloader", "🎙️ Discord Voice", "🌤️ Cuaca", "📑 Converter", "📰 Berita"
+            "📥 Downloader", "🎙️ Discord Voice", "🌤️ Cuaca", "📑 Converter", "📰 Berita", "🔎 Riset & Scraper"
         ]
         assert keyboard.inline_keyboard[2][0].callback_data == "menu:cuaca"
+        assert keyboard.inline_keyboard[5][0].callback_data == "menu:scraper"
         update.callback_query = SimpleNamespace(answer=AsyncMock(), edit_message_text=AsyncMock())
         await show_menu(update, context, "discord")
         commands = context.bot.set_my_commands.call_args.args[0]
@@ -79,6 +80,11 @@ def test_menu_navigation_updates_commands():
         await show_menu(update, context, "cuaca")
         commands = context.bot.set_my_commands.call_args.args[0]
         assert {"cuaca", "batal"} <= {item.command for item in commands}
+        await show_menu(update, context, "scraper")
+        commands = context.bot.set_my_commands.call_args.args[0]
+        assert {"riset", "scrape", "scrape_history", "scrape_export", "scrape_clear", "batal"} <= {
+            item.command for item in commands
+        }
 
     asyncio.run(scenario())
 
