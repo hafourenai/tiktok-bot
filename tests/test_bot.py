@@ -52,43 +52,6 @@ def test_access_is_limited_to_owner_private_chat():
     assert not is_allowed(other_private)
 
 
-def test_menu_navigation_updates_commands():
-    from bot import show_menu
-
-    async def scenario():
-        message = SimpleNamespace(reply_text=AsyncMock())
-        update = SimpleNamespace(effective_user=SimpleNamespace(id=123),
-                                 effective_chat=SimpleNamespace(type="private"),
-                                 effective_message=message, callback_query=None)
-        context = SimpleNamespace(user_data={}, bot=SimpleNamespace(set_my_commands=AsyncMock()))
-        await show_menu(update, context, "home")
-        keyboard = message.reply_text.call_args.kwargs["reply_markup"]
-        assert [row[0].text for row in keyboard.inline_keyboard] == [
-            "📥 Downloader", "🎙️ Discord Voice", "🌤️ Cuaca", "📑 Converter", "📰 Berita", "🔎 Riset & Scraper"
-        ]
-        assert keyboard.inline_keyboard[2][0].callback_data == "menu:cuaca"
-        assert keyboard.inline_keyboard[5][0].callback_data == "menu:scraper"
-        update.callback_query = SimpleNamespace(answer=AsyncMock(), edit_message_text=AsyncMock())
-        await show_menu(update, context, "discord")
-        commands = context.bot.set_my_commands.call_args.args[0]
-        assert "stats" in [item.command for item in commands]
-        assert "stalk" not in [item.command for item in commands]
-        await show_menu(update, context, "downloader")
-        commands = context.bot.set_my_commands.call_args.args[0]
-        assert "stalk" in [item.command for item in commands]
-        assert "stats" not in [item.command for item in commands]
-        await show_menu(update, context, "cuaca")
-        commands = context.bot.set_my_commands.call_args.args[0]
-        assert {"cuaca", "batal"} <= {item.command for item in commands}
-        await show_menu(update, context, "scraper")
-        commands = context.bot.set_my_commands.call_args.args[0]
-        assert {"riset", "scrape", "scrape_history", "scrape_export", "scrape_clear", "batal"} <= {
-            item.command for item in commands
-        }
-
-    asyncio.run(scenario())
-
-
 def test_quality_buttons_keep_their_own_url(monkeypatch, tmp_path):
     import bot
 
@@ -123,5 +86,37 @@ def test_quality_buttons_keep_their_own_url(monkeypatch, tmp_path):
         assert "berhasil dikirim" in status.edit_text.call_args.args[0]
         await bot.handle_quality(update, context)
         assert len(seen) == 1
+
+    asyncio.run(scenario())
+
+
+
+def test_bot_commands_follow_skill_availability(monkeypatch):
+    import bot
+
+    monkeypatch.setattr(bot, "HAS_NEWS", False)
+    monkeypatch.setattr(bot, "HAS_SCRAPER", False)
+    commands = {command.command for command in bot.bot_commands()}
+    assert "berita" not in commands
+    assert "riset" not in commands
+    assert {"help", "stalk", "cuaca", "cuaca_manual", "stats", "today", "history", "export", "storage"} <= commands
+
+
+def test_help_lists_enabled_skills(monkeypatch):
+    import bot
+
+    async def scenario():
+        monkeypatch.setattr(bot, "HAS_NEWS", False)
+        monkeypatch.setattr(bot, "HAS_SCRAPER", False)
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=123),
+            effective_chat=SimpleNamespace(type="private"),
+            effective_message=message,
+        )
+        await bot.help_command(update, SimpleNamespace())
+        text = message.reply_text.call_args.args[0]
+        assert "Downloader" in text and "Cuaca BMKG" in text
+        assert "Berita" not in text and "Scraper" not in text
 
     asyncio.run(scenario())

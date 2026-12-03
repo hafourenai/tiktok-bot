@@ -157,6 +157,48 @@ def _extract_json_ld_summary(raw_json_blocks: list[str]) -> dict[str, str]:
     return summary
 
 
+def _extract_single_place(blocks: list[str]) -> dict[str, str]:
+    """Use fields from exactly one named business, never merge separate entities."""
+    place_types = {"LocalBusiness", "Restaurant", "CafeOrCoffeeShop", "FoodEstablishment",
+                   "Bakery", "BarOrPub", "FastFoodRestaurant", "Store", "Hotel"}
+    places: dict[tuple[str, str], dict[str, str]] = {}
+    for block in blocks:
+        try:
+            data = json.loads(block)
+        except (ValueError, TypeError):
+            continue
+        queue = data if isinstance(data, list) else [data]
+        visited = 0
+        while queue and visited < 100:
+            obj = queue.pop(0)
+            visited += 1
+            if not isinstance(obj, dict):
+                continue
+            if isinstance(obj.get("@graph"), list):
+                queue.extend(obj["@graph"][:50])
+            types = obj.get("@type", [])
+            types = [types] if isinstance(types, str) else types
+            if not isinstance(types, list) or not place_types.intersection(str(t).rsplit("/", 1)[-1] for t in types):
+                continue
+            name = obj.get("name")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            # Do not let a business's nested graph supply another entity's fields.
+            own_fields = {k: v for k, v in obj.items() if k != "@graph"}
+            fields = _extract_json_ld_summary([json.dumps(own_fields)])
+            rating = obj.get("aggregateRating")
+            if isinstance(rating, dict) and rating.get("ratingValue") is not None:
+                value = str(rating["ratingValue"])
+                scale = rating.get("bestRating")
+                count = rating.get("reviewCount") or rating.get("ratingCount")
+                fields["rating"] = value + (f"/{scale}" if scale else " (skala tidak dicantumkan)")
+                if count:
+                    fields["rating"] += f" ({count} ulasan)"
+            fields["name"] = name.strip()
+            places[(name.strip().casefold(), fields.get("address", "").casefold())] = fields
+    return next(iter(places.values())) if len(places) == 1 else {}
+
+
 class _HTMLContentParser(HTMLParser):
     """Stdlib HTMLParser collecting title, meta tags, JSON-LD blocks, and visible text."""
 
@@ -308,6 +350,7 @@ def extract_page_intelligence_from_html(url: str, raw_html: str) -> PageIntellig
         hours=patterns["hours"],
         addresses=patterns["addresses"],
         ratings=patterns["ratings"],
+        place=_extract_single_place(json_ld_blocks),
     )
 
 

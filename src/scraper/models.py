@@ -32,6 +32,7 @@ class PageIntelligence:
     addresses: list[str] = field(default_factory=list)
     ratings: list[str] = field(default_factory=list)
     error: Optional[str] = None
+    place: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

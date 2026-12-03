@@ -1,235 +1,125 @@
-# 🍽️ Bot Menu - Telegram Menu Image Generator
+# Honey Assistant — Bot Telegram Multifungsi
 
-Sistem otomatis untuk generate gambar menu dari Google Sheets dan mengirimnya ke Telegram ketika ada request.
+Bot Telegram pribadi untuk utilitas produktivitas: downloader media, Discord Voice Monitor,
+prakiraan cuaca BMKG, konversi dokumen, berita (opsional), dan riset web/scraper (opsional).
 
-## 📋 Fitur
+## Persyaratan
 
-✅ **Auto-fetch data** dari Google Sheets CSV  
-✅ **Filter stok** - Hanya tampilkan item dengan stok > 0 dan status aktif  
-✅ **Gambar menarik** - Desain menu dengan kategori berwarna dan typography yang legible  
-✅ **Telegram Bot** - Respond ke keyword "menu nya apa saja?" dan variasi lainnya  
-✅ **Polling otomatis** - Check perubahan stok setiap 5 menit (dapat dikonfigurasi)  
-✅ **Smart cache** - Hanya regenerate gambar jika ada perubahan stok  
+- Python 3.10 atau lebih baru
+- Node.js dan FFmpeg untuk jalur downloader tertentu
+- Token bot Telegram dan ID Telegram pemilik
+- Opsional: token bot Discord dan ID server Discord untuk Discord Voice Monitor
+- Opsional: `llama-server` lokal untuk ringkasan AI berita
 
-## 🚀 Quick Start
-
-### 1. Setup Environment
+## Instalasi
 
 ```bash
-# Clone atau buka folder project
-cd bot_honey
-
-# Install dependencies
-pip install -r requirements.txt
+python -m venv .venv
+# Linux/macOS
+source .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+npm ci
 ```
 
-### 2. Setup Telegram Bot Token
+Salin template konfigurasi, lalu isi nilai yang diperlukan:
 
 ```bash
-# Copy .env.example ke .env
 cp .env.example .env
-
-# Edit .env dan masukkan token Telegram (dapatkan dari @BotFather)
-TELEGRAM_TOKEN=your_actual_token_here
 ```
 
-### 3. Generate Menu Pertama Kali
+Isi konfigurasi minimum pada `.env`:
+
+```dotenv
+TELEGRAM_BOT_TOKEN=token_dari_botfather
+ALLOWED_TELEGRAM_USER_ID=id_telegram_pemilik
+TIMEZONE=Asia/Jakarta
+```
+
+Tambahkan `DISCORD_BOT_TOKEN` dan `DISCORD_GUILD_ID` jika Discord Voice Monitor digunakan.
+Pengaturan fitur berita dan scraper dapat diaktifkan/nonaktifkan melalui `NEWS_ENABLED`
+dan `SCRAPER_ENABLED`. Lihat `NEWS_SKILL_README.md` untuk konfigurasi berita dan LLM.
+
+## Memperbarui di Termux
+
+Setelah repository di-clone dan `.env` sudah dikonfigurasi, pembaruan berikutnya dapat dilakukan dengan:
 
 ```bash
-python generate_menu.py
+bash update_termux.sh
 ```
 
-Gambar menu akan disimpan di `public/menu.png`
+Skrip akan mengambil perubahan Git dengan `git pull --ff-only`, lalu memasang/memperbarui dependency Python dan Node.js. Skrip berhenti jika ada perubahan tracked lokal agar tidak menimpa pekerjaan Anda; `.env` dan data lokal tidak diubah. Jika perlu, pasang Git, Python, Node.js, dan compiler di Termux terlebih dahulu (`pkg install git python nodejs-lts clang`).
 
-### 4. Jalankan Bot
+## Menjalankan bot
 
-**Terminal 1 - Bot Telegram:**
 ```bash
-python bot_telegram.py
+source .venv/bin/activate
+python bot.py
 ```
 
-**Terminal 2 (Opsional) - Polling Service:**
+Bot hanya mengizinkan akun pemilik yang dikonfigurasi dan chat pribadi. Gunakan `/start` atau `/help` untuk melihat skill dan command yang tersedia.
+
+## Layanan yang tersedia
+
+- **Downloader** — unduh media TikTok, YouTube, dan Instagram; termasuk `/stalk` untuk profil TikTok.
+- **Discord Voice** — statistik aktivitas voice, riwayat, ekspor, dan pengelolaan penyimpanan.
+- **Cuaca BMKG** — prakiraan cuaca melalui GPS atau pemilihan wilayah manual.
+- **Converter** — konversi dokumen dan gambar; beberapa format memerlukan aplikasi sistem tambahan.
+- **Berita** — berita terbaru dengan ringkasan; hanya muncul jika `NEWS_ENABLED=true` dan modul berhasil dimuat.
+- **Riset & Scraper** - gunakan `/scrape tempat makan sekitaran Depok` untuk pencarian tempat melalui web publik dan tautan Google Maps; gunakan `/scrape https://...` untuk membedah satu halaman. Hanya aktif jika `SCRAPER_ENABLED=true`.
+
+## Pencarian tempat gratis
+
+Gunakan `/scrape tempat makan sekitaran Depok` atau `/scrape coffee shop di Beji, Depok`.
+Bot memakai pencarian web publik (DuckDuckGo), tanpa API berbayar atau scraping langsung Google Maps.
+Maksimal lima kandidat/referensi ditampilkan terpisah dengan sumber masing-masing.
+Alamat, jam buka, harga, dan rating hanya diambil dari satu entitas tempat terstruktur
+pada halaman terkait; halaman daftar atau yang gagal dibaca ditandai sebagai referensi web.
+Data tidak digabung antar-tempat, tetapi relevansi lokasi dan keterkiniannya belum terjamin.
+Rating berasal dari situs sumber, bukan otomatis Google. Tautan Maps hanya membuka pencarian,
+bukan konfirmasi lokasi. Jika mesin pencari memblokir akses, bot melaporkan kegagalan tanpa melewati CAPTCHA.
+Jika lokasi tidak ditulis, `SCRAPER_DEFAULT_CITY` digunakan. `/riset` tetap untuk riset topik/nama spesifik.
+
+### Penggunaan di Termux
+
+Pencarian tempat menggunakan HTTP dan parser HTML Python, tanpa Chrome/Selenium,
+API key berbayar, atau akses root. Tidak ada dependency baru untuk pencarian ini.
+Simpan clone repository di direktori home Termux (`~/`), bukan shared storage Android,
+agar virtual environment dapat bekerja dengan benar.
+
 ```bash
-python check_stok_changes.py
+bash update_termux.sh
+source .venv/bin/activate
+python bot.py
 ```
 
-Polling service akan check perubahan stok setiap 5 menit dan otomatis regenerate gambar jika ada perubahan.
+Pastikan `SCRAPER_ENABLED=true` di `.env`. Uji di Telegram dengan
+`/scrape tempat makan sekitaran Depok`. Pencarian tetap bergantung pada jaringan
+dan pembatasan mesin pencari; CAPTCHA atau HTTP 429 tidak akan diterobos.
+Android dapat menghentikan proses di latar belakang; atur pembatasan baterai Termux
+sesuai kebutuhan. Updater tidak mengganti pip bawaan Termux melalui `pip install --upgrade pip`.
+Skill lain (misalnya konversi Office) mungkin membutuhkan executable tambahan dan
+tidak otomatis kompatibel hanya karena pencarian tempat dapat dijalankan.
 
----
+## Pemeriksaan dan pengujian
 
-## 📁 Struktur Folder
-
-```
-bot_honey/
-├── config.py                 # Konfigurasi (kategori, warna, dll)
-├── generate_menu.py          # Script generate gambar menu
-├── bot_telegram.py           # Telegram bot
-├── check_stok_changes.py     # Polling service untuk auto-update
-├── requirements.txt          # Dependencies
-├── .env.example              # Template environment variables
-├── .env                      # Environment variables (jangan commit!)
-├── public/
-│   └── menu.png              # Output gambar menu (auto-generated)
-└── cache/
-    └── menu_cache.json       # Cache untuk track perubahan
+```bash
+python check_environment.py
+python -m pytest
 ```
 
----
+Pemeriksaan lingkungan melaporkan dependensi dan executable sistem yang dibutuhkan. Beberapa
+fitur converter juga memerlukan LibreOffice, Poppler, atau Tesseract; ketersediaannya bersifat
+opsional sesuai jalur konversi yang digunakan.
 
-## 🎨 Customization
+## Dokumentasi tambahan
 
-### Mengubah Kategori & Warna
+- `NEWS_SKILL_README.md` — konfigurasi, penggunaan, dan batasan fitur berita.
+- `docs/converter.md` — detail converter.
+- `docs/resolver.md` — detail resolusi wilayah BMKG.
 
-Edit di `config.py`:
+## Catatan keamanan
 
-```python
-KATEGORI_MAP = {
-    "SAT_": "🍖 Lauk Satuan",
-    "ASIN_": "🐟 Ikan Asin & Lauk Tambahan",
-    # ... tambah atau edit sesuai kebutuhan
-}
-
-KATEGORI_COLOR = {
-    "🍖 Lauk Satuan": "#FF6B6B",  # Merah
-    "🐟 Ikan Asin & Lauk Tambahan": "#4ECDC4",  # Biru Muda
-    # ... ubah color hex sesuai selera
-}
-```
-
-### Mengubah Polling Interval
-
-Edit di `config.py`:
-
-```python
-POLLING_INTERVAL = 300  # Ubah ke berapa detik (default 5 menit = 300 detik)
-```
-
-### Mengubah Keyword Bot
-
-Edit di `bot_telegram.py` di fungsi `handle_message()`:
-
-```python
-menu_keywords = [
-    "menu nya apa saja",
-    "menu apa saja",
-    "apa menu",
-    # ... tambah keyword lain
-]
-```
-
----
-
-## 📊 Workflow
-
-### Generate Menu Image
-
-```
-fetch CSV → filter stok > 0 & aktif → group by kategori → 
-→ generate gambar dengan PIL → save ke public/menu.png → cache hash
-```
-
-### Telegram Bot
-
-```
-user: "menu nya apa saja?"
-     ↓
-bot mendeteksi keyword
-     ↓
-check apakah menu.png ada
-     ↓
-kirim gambar ke user
-```
-
-### Polling Service
-
-```
-every 5 minutes:
-  - fetch CSV terbaru
-  - bandingkan hash dengan cache
-  - jika berbeda → regenerate gambar
-  - update cache
-```
-
----
-
-## 🔧 Commands Bot
-
-| Command | Fungsi |
-|---------|--------|
-| `/start` | Tampilkan pesan sambutan |
-| `/help` | Tampilkan bantuan |
-| `/menu` | Tampilkan gambar menu |
-
-Atau cukup ketik salah satu keyword:
-- "menu nya apa saja?"
-- "menu apa saja?"
-- "apa menu?"
-- "menu hari ini?"
-- "menu"
-
----
-
-## 📝 Logs & Debugging
-
-### Generate Menu
-```
-✓ Data fetched. Total items: 57
-✓ Filtered items (stok > 0 & aktif = TRUE): 55
-✓ Stok changes detected!
-✓ Menu image saved: public/menu.png
-✓ Menu generation completed successfully!
-```
-
-### Bot Running
-```
-🤖 Bot is running...
-Press Ctrl+C to stop the bot
-```
-
-### Polling Service
-```
-[Poll #1] 08/11/2026 23:30:00
-Checking for stok changes...
-✓ Data fetched. Total items: 57
-ℹ No changes detected. Skipping image regeneration.
-Next poll in 300 seconds...
-```
-
----
-
-## ⚠️ Troubleshooting
-
-### Error: "TELEGRAM_TOKEN not set"
-→ Pastikan `.env` sudah dibuat dan berisi `TELEGRAM_TOKEN` yang valid
-
-### Menu image tidak tampil
-→ Pastikan folder `public/` ada, atau buat manual dengan `mkdir public`
-
-### Polling tidak berjalan
-→ Jalankan `check_stok_changes.py` di terminal terpisah
-
-### Gambar pixelated atau kecil
-→ Ubah `IMAGE_CONFIG['dpi']` atau `figsize` di `config.py`
-
----
-
-## 📌 Notes
-
-- Google Sheets harus **Published to the web** agar CSV URL bisa diakses
-- Token Telegram harus **valid** dan bot harus **sudah dimulai** (user kirim `/start`)
-- Polling service berjalan independent dari bot, bisa dijalankan di server terpisah
-- Cache tersimpan di `cache/menu_cache.json` untuk detect perubahan
-
----
-
-## 🎯 Next Steps (Webhook)
-
-Saat ini menggunakan **polling** (5 menit sekali check). Nanti bisa upgrade ke **webhook** agar lebih real-time:
-
-1. Setup Google Sheets trigger via **Google Apps Script**
-2. Webhook panggil endpoint bot ketika ada perubahan stok
-3. Bot immediate regenerate gambar tanpa menunggu polling interval
-
----
-
-Happy coding! 🚀
+Jangan commit `.env`, token, session, atau database yang berisi data pengguna. Simpan kredensial
+pada environment server dan batasi akses bot hanya kepada pemilik yang berwenang.

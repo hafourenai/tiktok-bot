@@ -8,13 +8,7 @@ import pytest
 
 import downloader
 from downloader import download_instagram
-from menus import menu_content
 
-
-def test_instagram_menu():
-    text, _ = menu_content("downloader")
-    assert "Instagram" in text
-    assert "Carousel" in text
 
 
 @pytest.fixture

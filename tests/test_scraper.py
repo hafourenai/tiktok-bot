@@ -18,13 +18,14 @@ os.environ.setdefault("ALLOWED_TELEGRAM_USER_ID", "123")
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 import bot
-from menus import menu_commands, menu_content
 from src.scraper.extractor import extract_page_intelligence, extract_page_intelligence_from_html, parse_patterns_from_text
 from src.scraper.handlers import (
     cancel_scraper_prompt,
     extract_command_body,
     format_scrape_record,
     handle_scraper_prompt,
+    is_web_url,
+    parse_place_query,
     parse_research_input,
     riset_command,
     scrape_clear_command,
@@ -347,6 +348,14 @@ async def test_service_scrape_direct_url_rejects_unsafe_and_saves_valid(tmp_path
 # ---------------------------------------------------------------------------
 
 
+def test_parse_place_query_and_url_detection():
+    assert parse_place_query("tempat makan sekitaran Depok", "Bandung") == ("tempat makan", "Depok")
+    assert parse_place_query("coffee shop di Beji, Depok", "Bandung") == ("coffee shop", "Beji, Depok")
+    assert parse_place_query("restoran keluarga", "Depok") == ("restoran keluarga", "Depok")
+    assert is_web_url("https://example.com/") is True
+    assert is_web_url("tempat makan sekitaran Depok") is False
+
+
 def test_parse_research_input_formats():
     assert parse_research_input("BMB Canteen", "Bandung") == ("Bandung", ["BMB Canteen"])
     assert parse_research_input("Jakarta | Kopi Tuku", "Bandung") == ("Jakarta", ["Kopi Tuku"])
@@ -375,6 +384,7 @@ def test_format_scrape_record_escapes_html_and_split_message():
     assert "&lt;XSS&gt;" in formatted
     assert "<script>" not in formatted
     assert 'href="https://example.com/?a=1&amp;b=2"' in formatted
+    assert "google.com/maps/search" in formatted
 
     chunks = split_message("A" * 5000)
     assert len(chunks) == 2
@@ -442,6 +452,11 @@ async def test_riset_and_scrape_handlers_and_export_clear_flow(tmp_path):
     service.research_target = AsyncMock(side_effect=fake_research)
     service.scrape_direct_url = AsyncMock(side_effect=fake_direct)
 
+    async def fake_places(target, city):
+        return [await fake_research(target, city)]
+
+    service.search_places = AsyncMock(side_effect=fake_places)
+
     # Batch /riset command
     update.effective_message.text = "/riset Jakarta | Kopi Tuku\nBakmi GM"
     await riset_command(update, context)
@@ -455,10 +470,16 @@ async def test_riset_and_scrape_handlers_and_export_clear_flow(tmp_path):
     service.scrape_direct_url.assert_awaited_once_with("https://direct.example/")
     assert await service.count_records() == 3
 
+    # /scrape also accepts a free-form place query and keeps it out of the direct URL path.
+    update.effective_message.text = "/scrape tempat makan sekitaran Depok"
+    await scrape_command(update, context)
+    service.search_places.assert_awaited_once_with("tempat makan", "Depok")
+    assert service.scrape_direct_url.await_count == 1
+
     # /scrape_history
     context.args = ["2"]
     await scrape_history_command(update, context)
-    assert "Riwayat Scraping (2 terbaru dari total 3)" in update.effective_message.reply_text.call_args.args[0]
+    assert "Riwayat Scraping (2 terbaru dari total 4)" in update.effective_message.reply_text.call_args.args[0]
 
     # /scrape_export csv & json
     context.args = ["csv"]
@@ -483,7 +504,7 @@ async def test_riset_and_scrape_handlers_and_export_clear_flow(tmp_path):
     update.callback_query = cq
     await scraper_callback(update, context)
     assert await service.count_records() == 0
-    assert "3 data riwayat" in cq.edit_message_text.call_args.args[0]
+    assert "4 data riwayat" in cq.edit_message_text.call_args.args[0]
 
 
 @pytest.mark.asyncio
@@ -533,21 +554,6 @@ async def test_interactive_scraper_prompt_and_cancel_in_bot(tmp_path):
     assert "scraper_prompt" not in context.user_data
 
 
-def test_menu_scraper_content_and_commands():
-    text, markup = menu_content("scraper")
-    assert "/riset" in text and "/scrape" in text
-    callbacks = [btn.callback_data for row in markup.inline_keyboard for btn in row]
-    assert {
-        "scraper:prompt_research",
-        "scraper:prompt_direct",
-        "scraper:history",
-        "scraper:export_csv",
-        "scraper:export_json",
-        "scraper:clear",
-        "menu:home",
-    } <= set(callbacks)
-    assert any(cmd.command == "scraper" for cmd in menu_commands("home"))
-
 
 @pytest.mark.asyncio
 async def test_bot_denies_non_owner_for_scraper_commands_and_callbacks(tmp_path):
@@ -557,12 +563,7 @@ async def test_bot_denies_non_owner_for_scraper_commands_and_callbacks(tmp_path)
     await bot.cancel_command(update, context)
     assert "Akses ditolak" in update.effective_message.reply_text.call_args.args[0]
 
-    # Simulate main() handler registration access-check logic via bot.is_allowed + bot.deny
     assert bot.is_allowed(update) is False
-    cq = SimpleNamespace(data="scraper:confirm_clear", answer=AsyncMock(), edit_message_text=AsyncMock())
-    update.callback_query = cq
-    await bot.show_menu(update, context, "scraper")
-    cq.answer.assert_awaited_once_with("Akses ditolak.", show_alert=True)
     assert await service.count_records() == 0
 
 
@@ -584,10 +585,10 @@ async def test_bot_post_init_initializes_scraper_service(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_show_menu_clears_scraper_prompt_and_active_chat_guard(tmp_path):
+async def test_cancel_clears_scraper_prompt_and_active_chat_guard(tmp_path):
     update, context, service, _ = _make_scraper_context(tmp_path)
     context.user_data["scraper_prompt"] = {"mode": "research", "started": time.time()}
-    await bot.show_menu(update, context, "home")
+    await bot.cancel_command(update, context)
     assert "scraper_prompt" not in context.user_data
 
     # Active chat lock prevents concurrent scraping for the same chat

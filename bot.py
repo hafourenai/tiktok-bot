@@ -15,7 +15,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 logger = logging.getLogger(__name__)
 
 from dotenv import load_dotenv
-from telegram import (BotCommandScopeChat, InlineKeyboardButton, InlineKeyboardMarkup,
+from telegram import (BotCommand, BotCommandScopeChat, InlineKeyboardButton, InlineKeyboardMarkup,
                       KeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove, Update)
 from telegram.constants import ParseMode
 from telegram.error import TelegramError, TimedOut
@@ -69,7 +69,6 @@ from config import (
 from discord_voice import DiscordVoiceMonitor
 from voice_export import export_period, format_duration
 from voice_stats import VoiceStatsStore
-from menus import menu_content, menu_commands
 from src.converter.compress import compress_pdf
 from bmkg_location_resolver import WeatherError, WeatherService, RegionSelectionRequired
 from bmkg_location_resolver.resolver import match_region, normalized_name, region_code_pattern
@@ -408,8 +407,34 @@ async def confirm_delete_command(update: Update, context: ContextTypes.DEFAULT_T
         await update.effective_message.reply_text("❌ Penghapusan gagal. Tidak ada tindakan lanjutan yang dilakukan.")
 
 
+def bot_commands() -> list[BotCommand]:
+    commands = [
+        BotCommand("help", "Bantuan dan daftar skill"),
+        BotCommand("stalk", "Lihat profil TikTok"),
+        BotCommand("cuaca", "Prakiraan cuaca BMKG"),
+        BotCommand("cuaca_manual", "Pilih wilayah BMKG manual"),
+        BotCommand("batal", "Batalkan sesi aktif"),
+        BotCommand("stats", "Statistik Discord voice"),
+        BotCommand("today", "Aktivitas voice hari ini"),
+        BotCommand("history", "Riwayat aktivitas voice"),
+        BotCommand("export", "Export laporan voice"),
+        BotCommand("storage", "Status penyimpanan voice"),
+    ]
+    if HAS_NEWS:
+        commands.append(BotCommand("berita", "Berita terbaru"))
+    if HAS_SCRAPER:
+        commands.extend([
+            BotCommand("riset", "Riset tempat multi-sumber"),
+            BotCommand("scrape", "Cari tempat atau ekstrak URL"),
+            BotCommand("scrape_history", "Riwayat scraping"),
+            BotCommand("scrape_export", "Export hasil scraping"),
+            BotCommand("scrape_clear", "Hapus riwayat scraping"),
+        ])
+    return commands
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await show_menu(update, context, "home")
+    await help_command(update, context)
 
 
 async def weather_command(update, context):
@@ -695,30 +720,6 @@ async def handle_weather_location(update, context):
         logger.warning("Could not remove weather status message")
 
 
-async def show_menu(update, context, section):
-    if not is_allowed(update):
-        if update.callback_query:
-            await update.callback_query.answer("Akses ditolak.", show_alert=True)
-        else:
-            await deny(update)
-        return
-    pending_location = context.user_data.pop("weather_request", None)
-    pending_manual = context.user_data.pop("weather_manual", None)
-    if pending_location is not None or pending_manual is not None:
-        await update.effective_message.reply_text("Permintaan lokasi dibatalkan.")
-    pending_scraper = context.user_data.pop("scraper_prompt", None)
-    if pending_scraper is not None:
-        await update.effective_message.reply_text("Sesi input scraper dibatalkan.")
-    context.user_data["menu"] = section
-    text, keyboard = menu_content(section)
-    if update.callback_query:
-        await update.callback_query.answer()
-        await update.callback_query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
-    else:
-        await update.effective_message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
-    await context.bot.set_my_commands(menu_commands(section), scope=BotCommandScopeChat(chat_id=ALLOWED_USER_ID))
-
-
 async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_allowed(update):
         await deny(update)
@@ -914,15 +915,6 @@ async def convert_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         shutil.rmtree(workspace, ignore_errors=True)
 
 
-async def category_command(update, context):
-    section = update.effective_message.text.split()[0].split("@")[0].lstrip("/")
-    await show_menu(update, context, section)
-
-
-async def menu_callback(update, context):
-    await show_menu(update, context, update.callback_query.data.split(":", 1)[1])
-
-
 async def action_callback(update, context):
     if not is_allowed(update):
         await update.callback_query.answer("Akses ditolak.", show_alert=True)
@@ -936,7 +928,25 @@ async def action_callback(update, context):
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await show_menu(update, context, context.user_data.get("menu", "home"))
+    if not is_allowed(update):
+        await deny(update)
+        return
+    skills = [
+        "<b>Downloader</b>: kirim tautan TikTok, YouTube, atau Instagram; <code>/stalk username</code>.",
+        "<b>Cuaca BMKG</b>: <code>/cuaca</code> atau <code>/cuaca_manual</code>.",
+        "<b>Converter</b>: kirim dokumen atau foto untuk memilih format konversi.",
+        "<b>Discord Voice</b>: <code>/stats</code>, <code>/today</code>, <code>/history [hari]</code>, <code>/export</code>, <code>/storage</code>.",
+    ]
+    if HAS_NEWS:
+        skills.append("<b>Berita</b>: <code>/berita [nasional|internasional|teknologi|ekonomi|politik|olahraga]</code>.")
+    if HAS_SCRAPER:
+        skills.append("<b>Riset &amp; Scraper</b>: <code>/riset [kota | ] target</code>, <code>/scrape tempat makan sekitaran Depok</code> atau <code>/scrape tempat makan sekitaran Depok</code> atau <code>/scrape &lt;url&gt;</code>, <code>/scrape_history</code>, <code>/scrape_export [csv|json]</code>, <code>/scrape_clear</code>.")
+    skills.append("Gunakan <code>/batal</code> untuk membatalkan sesi cuaca atau input scraper.")
+    await update.effective_message.reply_text(
+        "<b>Honey Assistant</b>\n\n" + "\n\n".join(skills),
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
 
 
 async def stalk_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1264,7 +1274,7 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
 
 async def post_init(application: Application) -> None:
     await application.bot.delete_my_commands()
-    await application.bot.set_my_commands(menu_commands("home"), scope=BotCommandScopeChat(chat_id=ALLOWED_USER_ID))
+    await application.bot.set_my_commands(bot_commands(), scope=BotCommandScopeChat(chat_id=ALLOWED_USER_ID))
     monitor = application.bot_data.get("discord_monitor")
     if monitor and DISCORD_BOT_TOKEN:
         application.create_task(monitor.start(DISCORD_BOT_TOKEN), name="discord-voice-monitor")
@@ -1364,9 +1374,6 @@ def main() -> None:
     application.bot_data["weather_service"] = WeatherService(WEATHER_GEOCODER_URL)
     application.bot_data["discord_monitor"] = DiscordVoiceMonitor(store, DISCORD_GUILD_ID)
     application.add_handler(CommandHandler("start", start))
-    application.add_handler(CommandHandler("menu", start))
-    application.add_handler(CommandHandler(["downloader", "discord", "cuaca", "converter", "scraper"], category_command))
-    application.add_handler(CallbackQueryHandler(menu_callback, pattern=r"^menu:(home|downloader|discord|cuaca|converter|berita|scraper)$"))
     application.add_handler(CallbackQueryHandler(action_callback, pattern=r"^action:(stats|today|history|export|storage|cuaca|cuaca_manual)$"))
     application.add_handler(CallbackQueryHandler(convert_callback, pattern=r"^convert:"))
     application.add_handler(CallbackQueryHandler(weather_region_callback, pattern=r"^wr_"))

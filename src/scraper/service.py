@@ -4,6 +4,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -159,6 +160,58 @@ class ScraperService:
         )
         await asyncio.to_thread(self.storage.save_record, record)
         return record
+
+    async def search_places(self, target: str, city: str) -> list[ScrapeRecord]:
+        """Return independent, attributed candidates instead of a merged place record.
+
+        Only an unambiguous structured business supplies place fields. Other pages
+        remain web references; their snippets must not become addresses or ratings.
+        """
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(self.http_timeout), follow_redirects=False,
+        ) as client:
+            results, error = await self._bounded_search(f"{target} {city}".strip(), 5, client)
+            if not results:
+                raise ScraperError(error or "Tidak ditemukan hasil. Coba lokasi yang lebih spesifik.")
+            unique: list[SearchResult] = []
+            seen: set[str] = set()
+            for result in results:
+                parsed = urlsplit(result.url)
+                key = urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path.rstrip("/"), parsed.query, ""))
+                if key not in seen:
+                    seen.add(key)
+                    unique.append(result)
+            pages = await asyncio.gather(
+                *(self._bounded_extract(item.url, client) for item in unique),
+                return_exceptions=True,
+            )
+
+        records: list[ScrapeRecord] = []
+        seen_places: set[tuple[str, str]] = set()
+        for source, page in zip(unique, pages):
+            place = page.place if isinstance(page, PageIntelligence) and not page.error else {}
+            if place:
+                key = (place["name"].casefold(), place.get("address", "").casefold())
+                if key in seen_places:
+                    continue
+                seen_places.add(key)
+            record = ScrapeRecord(
+                created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                target_name=place.get("name") or source.title,
+                category=f"{'Kandidat tempat' if place else 'Referensi web'}: {city}",
+                address=place.get("address", "Belum terverifikasi"),
+                opening_hours=place.get("hours", "Belum terverifikasi"),
+                price_range=place.get("price_range", "Belum terverifikasi"),
+                rating=place.get("rating", "-"),
+                highlights=("Data terstruktur dari sumber, bukan verifikasi Google Maps. " if place
+                            else "Halaman referensi; belum mengidentifikasi satu tempat. ") + source.snippet[:250],
+                source_title=source.title,
+                source_url=source.url,
+                all_sources=[source.to_dict()],
+            )
+            await asyncio.to_thread(self.storage.save_record, record)
+            records.append(record)
+        return records
 
     async def scrape_direct_url(self, url: str) -> ScrapeRecord:
         """Validate and deterministically extract structured fields from a single public URL."""

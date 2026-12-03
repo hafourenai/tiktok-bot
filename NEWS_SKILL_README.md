@@ -109,7 +109,7 @@ src/news/
 
 ### Acceptance Criteria
 
-Implementasi memenuhi PR D sebagai berikut:
+Implementasi memenuhi kriteria penerimaan berikut:
 
 | AC | Skenario | Status |
 |----|----------|--------|
@@ -175,7 +175,6 @@ Fitur existing (downloader, converter, BMKG, Discord Voice) **tidak terpengaruh*
 
 ### Referensi
 
-- PRD: `PRD_News_Skill_Bot_Telegram_Multifungsi.md`
 - ANTARA RSS: https://www.antaranews.com/rss/
 - CNN Indonesia RSS: https://www.cnnindonesia.com/rss
 - The Guardian RSS: https://www.theguardian.com/help/feeds

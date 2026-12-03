@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from typing import Optional
+from urllib.parse import quote_plus
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
@@ -42,6 +43,26 @@ def extract_command_body(text: str, command: str) -> str:
     if not match:
         return ""
     return (match.group(1) or "").strip()
+
+
+def parse_place_query(raw_text: str, default_city: str = "Bandung") -> tuple[str, str]:
+    """Split a natural-language place query into a search target and city context.
+
+    Examples: ``tempat makan sekitaran Depok`` -> ("tempat makan", "Depok")
+    and ``coffee shop di Beji, Depok`` -> ("coffee shop", "Beji, Depok").
+    """
+    query = re.sub(r"\s+", " ", (raw_text or "").strip())
+    if not query:
+        return "", (default_city or "Bandung").strip()
+    match = re.match(r"^(.*?)(?:\s+(?:di|sekitar(?:an)?|area)\s+)(.+)$", query, re.IGNORECASE)
+    if not match:
+        return query, (default_city or "Bandung").strip()
+    target, city = match.group(1).strip(" ,"), match.group(2).strip(" ,")
+    return target or query, city or (default_city or "Bandung").strip()
+
+
+def is_web_url(value: str) -> bool:
+    return bool(re.match(r"^https?://[^\s]+$", (value or "").strip(), re.IGNORECASE))
 
 
 def parse_research_input(raw_text: str, default_city: str = "Bandung") -> tuple[str, list[str]]:
@@ -106,11 +127,19 @@ def format_scrape_record(record: ScrapeRecord, index: Optional[int] = None) -> s
         lines.append(f"⭐ <b>Rating:</b> {rating}")
     lines.append(f"📝 <b>Ringkasan:</b> {highlights}")
 
+    map_query = quote_plus(" ".join(
+        part for part in (record.target_name, record.category, record.address)
+        if part and part != "-"
+    ))
+    lines.append(
+        f'[Maps] <a href="https://www.google.com/maps/search/?api=1&amp;query={map_query}">Buka di Google Maps</a>'
+    )
+
     url = (record.source_url or "").strip()
     if url.startswith(("http://", "https://")):
         safe_url = html.escape(url, quote=True)
-        link_label = html.escape(_clip(record.source_title or "Sumber Resmi", 80))
-        lines.append(f'🔗 <a href="{safe_url}">{link_label}</a>')
+        link_label = html.escape(_clip(record.source_title or "Sumber web", 80))
+        lines.append(f'[Sumber] <a href="{safe_url}">{link_label}</a>')
 
     return "\n".join(lines)
 
@@ -173,9 +202,10 @@ async def _send_research_prompt_instructions(message, context: ContextTypes.DEFA
 async def _send_direct_prompt_instructions(message, context: ContextTypes.DEFAULT_TYPE) -> None:
     _start_prompt(context, "direct")
     await message.reply_text(
-        "🌐 <b>Mode Bedah URL Langsung</b>\n\n"
-        "Kirimkan 1 URL halaman web publik (harus diawali <code>http://</code> atau <code>https://</code>).\n"
-        "Bot akan mengekstrak JSON-LD, OpenGraph, alamat, jam buka, harga, dan rating.\n\n"
+        "<b>Cari Tempat atau Bedah URL</b>\n\n"
+        "Kirim <code>tempat makan sekitaran Depok</code> atau URL publik.\n"
+        "Kandidat ditampilkan terpisah dengan sumber dan tautan pencarian Maps.\n"
+        "Alamat, rating, harga, dan jam buka belum tentu terbaru atau terverifikasi.\n\n"
         "Kirim /batal untuk membatalkan · berlaku 5 menit.",
         parse_mode=ParseMode.HTML,
     )
@@ -185,6 +215,8 @@ async def _run_research_flow(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
     raw_input: str,
+    *,
+    place_search: bool = False,
 ) -> None:
     message = _message_from(update)
     if message is None:
@@ -238,8 +270,11 @@ async def _run_research_flow(
                     except TelegramError:
                         pass
                 try:
-                    rec = await service.research_target(target, city_context=city)
-                    records.append(rec)
+                    if place_search:
+                        records.extend(await service.search_places(target, city))
+                    else:
+                        rec = await service.research_target(target, city_context=city)
+                        records.append(rec)
                 except ScraperError as exc:
                     errors.append((target, str(exc)))
                 except Exception as exc:
@@ -252,6 +287,12 @@ async def _run_research_flow(
         if records:
             heading = f"🔎 <b>Hasil Riset ({html.escape(city)})</b>"
             blocks.append(heading)
+            if place_search:
+                blocks.append(
+                    "Kandidat dan referensi web, bukan daftar tempat terverifikasi. "
+                    "Data hanya berasal dari sumber masing-masing; rating bukan otomatis rating Google. "
+                    "Tautan Maps adalah pencarian, bukan lokasi yang sudah dikonfirmasi."
+                )
             for idx, rec in enumerate(records, 1):
                 blocks.append(format_scrape_record(rec, index=idx if len(records) > 1 else None))
 
@@ -390,7 +431,7 @@ async def riset_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 async def scrape_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle /scrape <url> command."""
+    """Handle /scrape <public URL or natural-language place query> command."""
     message = _message_from(update)
     if message is None:
         return
@@ -404,7 +445,14 @@ async def scrape_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
 
     context.user_data.pop("scraper_prompt", None)
-    await _run_direct_scrape_flow(update, context, raw_body)
+    if is_web_url(raw_body):
+        await _run_direct_scrape_flow(update, context, raw_body)
+    else:
+        target, city = parse_place_query(
+            raw_body,
+            default_city=context.application.bot_data.get("scraper_default_city", "Bandung"),
+        )
+        await _run_research_flow(update, context, f"{city} | {target}", place_search=True)
 
 
 async def scrape_history_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -433,7 +481,7 @@ async def scrape_history_command(update: Update, context: ContextTypes.DEFAULT_T
     if not records:
         await message.reply_text(
             "📭 Belum ada riwayat scraping tersimpan.\n"
-            "Mulai dengan <code>/riset Nama Tempat</code> atau <code>/scrape https://...</code>.",
+            "Mulai dengan <code>/scrape tempat makan sekitaran Depok</code> atau <code>/scrape https://...</code>.",
             parse_mode=ParseMode.HTML,
         )
         return
@@ -588,8 +636,14 @@ async def handle_scraper_prompt(update: Update, context: ContextTypes.DEFAULT_TY
 
     context.user_data.pop("scraper_prompt", None)
     mode = state.get("mode")
-    if mode == "direct":
+    if mode == "direct" and is_web_url(text):
         await _run_direct_scrape_flow(update, context, text)
+    elif mode == "direct":
+        target, city = parse_place_query(
+            text,
+            default_city=context.application.bot_data.get("scraper_default_city", "Bandung"),
+        )
+        await _run_research_flow(update, context, f"{city} | {target}", place_search=True)
     else:
         await _run_research_flow(update, context, text)
     return True
