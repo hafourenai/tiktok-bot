@@ -98,6 +98,14 @@ if NEWS_ENABLED and not NEWS_LLM_ALLOW_REMOTE:
 SCRAPER_ENABLED = os.getenv("SCRAPER_ENABLED", "true").strip().lower() == "true"
 SCRAPER_DB_PATH = project_path(os.getenv("SCRAPER_DB_PATH", "data/scraper.db"))
 SCRAPER_DEFAULT_CITY = os.getenv("SCRAPER_DEFAULT_CITY", "Bandung").strip() or "Bandung"
+USE_TOR_PROXY = os.getenv("USE_TOR_PROXY", "false").strip().lower() == "true"
+TOR_PROXY_URL = os.getenv("TOR_PROXY_URL", "socks5h://127.0.0.1:9050").strip()
+if USE_TOR_PROXY:
+    from src.scraper.network import validate_tor_proxy_url
+    try:
+        validate_tor_proxy_url(TOR_PROXY_URL)
+    except ValueError as error:
+        raise RuntimeError(str(error)) from error
 try:
     SCRAPER_HTTP_TIMEOUT_SECONDS = float(os.getenv("SCRAPER_HTTP_TIMEOUT_SECONDS", "12"))
     SCRAPER_TOTAL_TIMEOUT_SECONDS = float(os.getenv("SCRAPER_TOTAL_TIMEOUT_SECONDS", "90"))

@@ -8,6 +8,8 @@ from typing import Any, Optional
 import httpx
 
 from src.scraper.models import PageIntelligence
+from src.scraper.errors import TorProxyError
+from src.scraper.network import ScraperNetwork
 from src.scraper.security import DEFAULT_MAX_PAGE_BYTES, ScraperError, safe_http_get
 
 try:
@@ -359,6 +361,7 @@ async def extract_page_intelligence(
     timeout: float = 12.0,
     max_bytes: int = DEFAULT_MAX_PAGE_BYTES,
     client: Optional[httpx.AsyncClient] = None,
+    network: Optional[ScraperNetwork] = None,
 ) -> PageIntelligence:
     """Fetch a public URL safely and extract structured intelligence."""
     try:
@@ -367,7 +370,10 @@ async def extract_page_intelligence(
             timeout=timeout,
             max_bytes=max_bytes,
             client=client,
+            network=network,
         )
+    except TorProxyError:
+        raise
     except ScraperError as exc:
         return PageIntelligence(url=url, error=str(exc))
     except Exception as exc:

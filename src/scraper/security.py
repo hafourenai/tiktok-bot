@@ -9,6 +9,9 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from src.scraper.errors import ScraperError, TorProxyError
+from src.scraper.network import ScraperNetwork
+
 logger = logging.getLogger(__name__)
 
 USER_AGENTS = [
@@ -26,10 +29,6 @@ DEFAULT_ALLOWED_CONTENT_TYPES = (
 )
 DEFAULT_MAX_REDIRECTS = 5
 DEFAULT_MAX_PAGE_BYTES = 2 * 1024 * 1024  # 2 MB
-
-
-class ScraperError(Exception):
-    """Base user-facing error for scraper operations."""
 
 
 class UnsafeURLError(ScraperError):
@@ -78,7 +77,9 @@ async def resolve_host_ips(hostname: str) -> list[str]:
     return ips
 
 
-async def is_safe_public_url(url: str) -> tuple[bool, str]:
+async def is_safe_public_url(
+    url: str, network: Optional[ScraperNetwork] = None, timeout: float = 12.0,
+) -> tuple[bool, str]:
     """
     Validate that a URL is safe for outbound scraping:
     - Scheme must be http or https
@@ -118,7 +119,8 @@ async def is_safe_public_url(url: str) -> tuple[bool, str]:
         return True, "IP publik terverifikasi"
 
     try:
-        ips = await resolve_host_ips(hostname)
+        ips = (await network.resolve(hostname, timeout=timeout)
+               if network and network.proxy_url else await resolve_host_ips(hostname))
     except (socket.gaierror, OSError, ValueError):
         return False, f"Hostname tidak dapat di-resolve: {hostname}"
 
@@ -158,6 +160,7 @@ async def safe_http_get(
     max_redirects: int = DEFAULT_MAX_REDIRECTS,
     allowed_content_types: tuple[str, ...] = DEFAULT_ALLOWED_CONTENT_TYPES,
     client: Optional[httpx.AsyncClient] = None,
+    network: Optional[ScraperNetwork] = None,
 ) -> tuple[str, str, int]:
     """
     Fetch a public URL safely with manual redirect validation and size limits.
@@ -166,14 +169,12 @@ async def safe_http_get(
     """
     current_url = url.strip()
     owns_client = client is None
-    active_client = client or httpx.AsyncClient(
-        timeout=httpx.Timeout(timeout),
-        follow_redirects=False,
-    )
+    network = network or ScraperNetwork()
+    active_client = client or network.create_client(timeout)
 
     try:
         for _hop in range(max_redirects + 1):
-            safe, reason = await is_safe_public_url(current_url)
+            safe, reason = await is_safe_public_url(current_url, network=network, timeout=timeout)
             if not safe:
                 raise UnsafeURLError(reason)
 
@@ -213,8 +214,12 @@ async def safe_http_get(
             except (UnsafeURLError, FetchError):
                 raise
             except httpx.TimeoutException as exc:
+                await network.check_available()
                 raise FetchError("Koneksi timeout saat mengambil halaman") from exc
             except httpx.HTTPError as exc:
+                await network.check_available()
+                if network.proxy_url and isinstance(exc, (httpx.ProxyError, httpx.ConnectError)):
+                    raise TorProxyError("Tor gagal menghubungkan ke situs tujuan. Periksa koneksi Tor lalu coba lagi.") from exc
                 raise FetchError(f"Gagal mengakses URL ({type(exc).__name__})") from exc
 
         raise FetchError("Terlalu banyak redirect")

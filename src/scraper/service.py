@@ -13,6 +13,8 @@ from src.scraper.models import PageIntelligence, ScrapeRecord, SearchResult
 from src.scraper.search import search_duckduckgo
 from src.scraper.security import DEFAULT_MAX_PAGE_BYTES, ScraperError, is_safe_public_url
 from src.scraper.storage import ScraperStorage
+from src.scraper.errors import TorProxyError
+from src.scraper.network import DEFAULT_TOR_PROXY_URL, ScraperNetwork
 
 logger = logging.getLogger(__name__)
 
@@ -27,12 +29,15 @@ class ScraperService:
         http_timeout: float = 12.0,
         max_page_bytes: int = DEFAULT_MAX_PAGE_BYTES,
         concurrency: int = 3,
+        use_tor_proxy: bool = False,
+        tor_proxy_url: str = DEFAULT_TOR_PROXY_URL,
     ):
         self.storage = ScraperStorage(db_path)
         self.default_city = default_city.strip() or "Bandung"
         self.http_timeout = http_timeout
         self.max_page_bytes = max_page_bytes
         self._semaphore = asyncio.Semaphore(max(1, concurrency))
+        self.network = ScraperNetwork(use_tor_proxy, tor_proxy_url)
 
     async def _bounded_search(
         self,
@@ -46,6 +51,7 @@ class ScraperService:
                 max_results=max_results,
                 timeout=self.http_timeout,
                 client=client,
+                network=self.network,
             )
 
     async def _bounded_extract(
@@ -59,6 +65,7 @@ class ScraperService:
                 timeout=self.http_timeout,
                 max_bytes=self.max_page_bytes,
                 client=client,
+                network=self.network,
             )
 
     async def research_target(
@@ -77,10 +84,8 @@ class ScraperService:
         q_main = f"{clean_target} {city} alamat jam buka harga tiket menu".strip()
         q_review = f"{clean_target} {city} review rekomendasi menu wajib".strip()
 
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(self.http_timeout),
-            follow_redirects=False,
-        ) as client:
+        await self.network.check_available()
+        async with self.network.create_client(self.http_timeout) as client:
             (res_main, err_main), (res_rev, err_rev) = await asyncio.gather(
                 self._bounded_search(q_main, 4, client),
                 self._bounded_search(q_review, 3, client),
@@ -107,6 +112,8 @@ class ScraperService:
                     return_exceptions=True,
                 )
                 for item in fetched:
+                    if isinstance(item, TorProxyError):
+                        raise item
                     if isinstance(item, PageIntelligence) and not item.error:
                         page_details.append(item)
 
@@ -167,9 +174,8 @@ class ScraperService:
         Only an unambiguous structured business supplies place fields. Other pages
         remain web references; their snippets must not become addresses or ratings.
         """
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(self.http_timeout), follow_redirects=False,
-        ) as client:
+        await self.network.check_available()
+        async with self.network.create_client(self.http_timeout) as client:
             results, error = await self._bounded_search(f"{target} {city}".strip(), 5, client)
             if not results:
                 raise ScraperError(error or "Tidak ditemukan hasil. Coba lokasi yang lebih spesifik.")
@@ -187,6 +193,9 @@ class ScraperService:
             )
 
         records: list[ScrapeRecord] = []
+        for page in pages:
+            if isinstance(page, TorProxyError):
+                raise page
         seen_places: set[tuple[str, str]] = set()
         for source, page in zip(unique, pages):
             place = page.place if isinstance(page, PageIntelligence) and not page.error else {}
@@ -216,14 +225,12 @@ class ScraperService:
     async def scrape_direct_url(self, url: str) -> ScrapeRecord:
         """Validate and deterministically extract structured fields from a single public URL."""
         clean_url = (url or "").strip()
-        is_safe, reason = await is_safe_public_url(clean_url)
+        is_safe, reason = await is_safe_public_url(clean_url, network=self.network, timeout=self.http_timeout)
         if not is_safe:
             raise ScraperError(reason)
 
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(self.http_timeout),
-            follow_redirects=False,
-        ) as client:
+        await self.network.check_available()
+        async with self.network.create_client(self.http_timeout) as client:
             info = await self._bounded_extract(clean_url, client)
 
         if info.error:

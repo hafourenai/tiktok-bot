@@ -65,6 +65,8 @@ from config import (
     SCRAPER_MAX_PAGE_BYTES,
     SCRAPER_MAX_BATCH_TARGETS,
     SCRAPER_CONCURRENCY,
+    USE_TOR_PROXY,
+    TOR_PROXY_URL,
 )
 from discord_voice import DiscordVoiceMonitor
 from voice_export import export_period, format_duration
@@ -1321,6 +1323,8 @@ async def post_init(application: Application) -> None:
                 http_timeout=SCRAPER_HTTP_TIMEOUT_SECONDS,
                 max_page_bytes=SCRAPER_MAX_PAGE_BYTES,
                 concurrency=SCRAPER_CONCURRENCY,
+                use_tor_proxy=USE_TOR_PROXY,
+                tor_proxy_url=TOR_PROXY_URL,
             )
             application.bot_data["scraper_service"] = scraper_service
             application.bot_data["scraper_total_timeout"] = SCRAPER_TOTAL_TIMEOUT_SECONDS

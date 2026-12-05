@@ -348,6 +348,27 @@ async def test_service_scrape_direct_url_rejects_unsafe_and_saves_valid(tmp_path
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command,handler", [
+    ("/riset Bandung | Cafe", riset_command),
+    ("/scrape https://example.com", scrape_command),
+    ("/scrape tempat makan sekitaran Depok", scrape_command),
+])
+async def test_handlers_show_tor_unavailable_message(tmp_path, command, handler):
+    from src.scraper.network import ScraperNetwork
+
+    update, context, service, status = _make_scraper_context(tmp_path)
+    service.network = ScraperNetwork(True)
+    update.effective_message.text = command
+    with patch("src.scraper.network.asyncio.open_connection", AsyncMock(side_effect=ConnectionRefusedError)):
+        await handler(update, context)
+    calls = update.effective_message.reply_text.call_args_list + status.edit_text.call_args_list
+    replies = " ".join(str(call.args[0]) for call in calls)
+    assert "tor &amp;" in replies or "tor &" in replies
+    assert "9050" in replies
+    assert not context.application.bot_data["scraper_active_chats"]
+
+
 def test_parse_place_query_and_url_detection():
     assert parse_place_query("tempat makan sekitaran Depok", "Bandung") == ("tempat makan", "Depok")
     assert parse_place_query("coffee shop di Beji, Depok", "Bandung") == ("coffee shop", "Beji, Depok")
@@ -568,10 +589,13 @@ async def test_bot_denies_non_owner_for_scraper_commands_and_callbacks(tmp_path)
 
 
 @pytest.mark.asyncio
-async def test_bot_post_init_initializes_scraper_service(tmp_path, monkeypatch):
+@pytest.mark.parametrize("use_tor", [False, True])
+async def test_bot_post_init_initializes_scraper_service(tmp_path, monkeypatch, use_tor):
     monkeypatch.setattr(bot, "SCRAPER_DB_PATH", tmp_path / "bot_scraper.db")
     monkeypatch.setattr(bot, "DISCORD_BOT_TOKEN", "")
     monkeypatch.setattr(bot, "HAS_NEWS", False)
+    monkeypatch.setattr(bot, "USE_TOR_PROXY", use_tor)
+    monkeypatch.setattr(bot, "TOR_PROXY_URL", "socks5h://127.0.0.1:19050")
 
     fake_app = SimpleNamespace(
         bot=SimpleNamespace(delete_my_commands=AsyncMock(), set_my_commands=AsyncMock()),
@@ -581,6 +605,9 @@ async def test_bot_post_init_initializes_scraper_service(tmp_path, monkeypatch):
     await bot.post_init(fake_app)
     assert "scraper_service" in fake_app.bot_data
     assert isinstance(fake_app.bot_data["scraper_service"], ScraperService)
+    assert fake_app.bot_data["scraper_service"].network.proxy_url == (
+        "socks5h://127.0.0.1:19050" if use_tor else None
+    )
     assert (tmp_path / "bot_scraper.db").exists()
 
 

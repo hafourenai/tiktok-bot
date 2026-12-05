@@ -68,6 +68,7 @@ Bot hanya mengizinkan akun pemilik yang dikonfigurasi dan chat pribadi. Gunakan 
 - **Converter** — konversi dokumen dan gambar; beberapa format memerlukan aplikasi sistem tambahan.
 - **Berita** — berita terbaru dengan ringkasan; hanya muncul jika `NEWS_ENABLED=true` dan modul berhasil dimuat.
 - **Riset & Scraper** - gunakan `/scrape tempat makan sekitaran Depok` untuk pencarian tempat melalui web publik dan tautan Google Maps; gunakan `/scrape https://...` untuk membedah satu halaman. Hanya aktif jika `SCRAPER_ENABLED=true`.
+  Jika DuckDuckGo diblokir ISP, aktifkan proxy Tor melalui `USE_TOR_PROXY=true`; lihat [panduan Tor scraper](docs/scraper-tor.md).
 
 ## Pencarian tempat gratis
 

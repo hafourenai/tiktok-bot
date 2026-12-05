@@ -9,6 +9,8 @@ from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 import httpx
 
 from src.scraper.models import SearchResult
+from src.scraper.errors import TorProxyError
+from src.scraper.network import ScraperNetwork
 from src.scraper.security import ScraperError, is_safe_public_url, safe_http_get
 
 try:
@@ -172,6 +174,7 @@ async def search_duckduckgo(
     max_results: int = 5,
     timeout: float = 12.0,
     client: Optional[httpx.AsyncClient] = None,
+    network: Optional[ScraperNetwork] = None,
 ) -> tuple[list[SearchResult], Optional[str]]:
     """
     Search DuckDuckGo HTML asynchronously and return safe public URLs.
@@ -188,7 +191,10 @@ async def search_duckduckgo(
             url,
             timeout=timeout,
             client=client,
+            network=network,
         )
+    except TorProxyError:
+        raise
     except ScraperError as exc:
         return [], str(exc)
     except Exception as exc:
@@ -208,7 +214,7 @@ async def search_duckduckgo(
 
     safe_results: list[SearchResult] = []
     for item in results:
-        is_safe, _reason = await is_safe_public_url(item.url)
+        is_safe, _reason = await is_safe_public_url(item.url, network=network, timeout=timeout)
         if is_safe:
             safe_results.append(item)
             if len(safe_results) >= max_results:
