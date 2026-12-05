@@ -1443,7 +1443,15 @@ def main() -> None:
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     application.add_error_handler(error_handler)
     logger.info("Bot started")
-    application.run_polling()
+    # Python 3.14 no longer creates a current event loop implicitly.
+    # run_polling drives the loop synchronously; do not wrap it in asyncio.run.
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        application.run_polling(close_loop=False)
+    finally:
+        loop.close()
+        asyncio.set_event_loop(None)
 
 
 if __name__ == "__main__":
