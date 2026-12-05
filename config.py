@@ -97,7 +97,8 @@ if NEWS_ENABLED and not NEWS_LLM_ALLOW_REMOTE:
 
 SCRAPER_ENABLED = os.getenv("SCRAPER_ENABLED", "true").strip().lower() == "true"
 SCRAPER_DB_PATH = project_path(os.getenv("SCRAPER_DB_PATH", "data/scraper.db"))
-SCRAPER_DEFAULT_CITY = os.getenv("SCRAPER_DEFAULT_CITY", "Bandung").strip() or "Bandung"
+# Legacy setting retained for compatibility; commands never inject a default city.
+SCRAPER_DEFAULT_CITY = os.getenv("SCRAPER_DEFAULT_CITY", "").strip()
 USE_TOR_PROXY = os.getenv("USE_TOR_PROXY", "false").strip().lower() == "true"
 TOR_PROXY_URL = os.getenv("TOR_PROXY_URL", "socks5h://127.0.0.1:9050").strip()
 if USE_TOR_PROXY:

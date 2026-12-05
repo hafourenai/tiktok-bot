@@ -25,7 +25,7 @@ class ScraperService:
     def __init__(
         self,
         db_path: str | Path,
-        default_city: str = "Bandung",
+        default_city: str = "",
         http_timeout: float = 12.0,
         max_page_bytes: int = DEFAULT_MAX_PAGE_BYTES,
         concurrency: int = 3,
@@ -33,7 +33,8 @@ class ScraperService:
         tor_proxy_url: str = DEFAULT_TOR_PROXY_URL,
     ):
         self.storage = ScraperStorage(db_path)
-        self.default_city = default_city.strip() or "Bandung"
+        # Retained for compatibility; queries use only explicit city_context.
+        self.default_city = default_city.strip()
         self.http_timeout = http_timeout
         self.max_page_bytes = max_page_bytes
         self._semaphore = asyncio.Semaphore(max(1, concurrency))
@@ -80,7 +81,7 @@ class ScraperService:
         if not clean_target:
             raise ScraperError("Nama target riset tidak boleh kosong")
 
-        city = (city_context if city_context is not None else self.default_city).strip()
+        city = (city_context or "").strip()
         q_main = f"{clean_target} {city} alamat jam buka harga tiket menu".strip()
         q_review = f"{clean_target} {city} review rekomendasi menu wajib".strip()
 
@@ -168,7 +169,7 @@ class ScraperService:
         await asyncio.to_thread(self.storage.save_record, record)
         return record
 
-    async def search_places(self, target: str, city: str) -> list[ScrapeRecord]:
+    async def search_places(self, target: str, city: str = "") -> list[ScrapeRecord]:
         """Return independent, attributed candidates instead of a merged place record.
 
         Only an unambiguous structured business supplies place fields. Other pages
@@ -176,7 +177,8 @@ class ScraperService:
         """
         await self.network.check_available()
         async with self.network.create_client(self.http_timeout) as client:
-            results, error = await self._bounded_search(f"{target} {city}".strip(), 5, client)
+            query = f"{target} {city}".strip() if city else target.strip()
+            results, error = await self._bounded_search(query, 5, client)
             if not results:
                 raise ScraperError(error or "Tidak ditemukan hasil. Coba lokasi yang lebih spesifik.")
             unique: list[SearchResult] = []
@@ -207,7 +209,7 @@ class ScraperService:
             record = ScrapeRecord(
                 created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 target_name=place.get("name") or source.title,
-                category=f"{'Kandidat tempat' if place else 'Referensi web'}: {city}",
+                category=("Kandidat tempat" if place else "Referensi web") + (f": {city}" if city else ""),
                 address=place.get("address", "Belum terverifikasi"),
                 opening_hours=place.get("hours", "Belum terverifikasi"),
                 price_range=place.get("price_range", "Belum terverifikasi"),

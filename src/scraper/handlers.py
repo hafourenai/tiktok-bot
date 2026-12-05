@@ -45,7 +45,7 @@ def extract_command_body(text: str, command: str) -> str:
     return (match.group(1) or "").strip()
 
 
-def parse_place_query(raw_text: str, default_city: str = "Bandung") -> tuple[str, str]:
+def parse_place_query(raw_text: str, default_city: str = "") -> tuple[str, str]:
     """Split a natural-language place query into a search target and city context.
 
     Examples: ``tempat makan sekitaran Depok`` -> ("tempat makan", "Depok")
@@ -53,19 +53,19 @@ def parse_place_query(raw_text: str, default_city: str = "Bandung") -> tuple[str
     """
     query = re.sub(r"\s+", " ", (raw_text or "").strip())
     if not query:
-        return "", (default_city or "Bandung").strip()
+        return "", (default_city or "").strip()
     match = re.match(r"^(.*?)(?:\s+(?:di|sekitar(?:an)?|area)\s+)(.+)$", query, re.IGNORECASE)
     if not match:
-        return query, (default_city or "Bandung").strip()
+        return query, (default_city or "").strip()
     target, city = match.group(1).strip(" ,"), match.group(2).strip(" ,")
-    return target or query, city or (default_city or "Bandung").strip()
+    return target or query, city or (default_city or "").strip()
 
 
 def is_web_url(value: str) -> bool:
     return bool(re.match(r"^https?://[^\s]+$", (value or "").strip(), re.IGNORECASE))
 
 
-def parse_research_input(raw_text: str, default_city: str = "Bandung") -> tuple[str, list[str]]:
+def parse_research_input(raw_text: str, default_city: str = "") -> tuple[str, list[str]]:
     """
     Parse target list and optional city context from single-line or multi-line text.
 
@@ -75,7 +75,7 @@ def parse_research_input(raw_text: str, default_city: str = "Bandung") -> tuple[
     - `kota: Yogyakarta\\nGudeg Yu Djum\\nTempo Gelato` -> ("Yogyakarta", ["Gudeg Yu Djum", "Tempo Gelato"])
     """
     lines = [line.strip() for line in (raw_text or "").splitlines() if line.strip()]
-    city = (default_city or "Bandung").strip()
+    city = (default_city or "").strip()
     targets: list[str] = []
 
     if not lines:
@@ -184,12 +184,11 @@ def _start_prompt(context: ContextTypes.DEFAULT_TYPE, mode: str) -> None:
 
 async def _send_research_prompt_instructions(message, context: ContextTypes.DEFAULT_TYPE) -> None:
     max_batch = context.application.bot_data.get("scraper_max_batch_targets", 5)
-    default_city = context.application.bot_data.get("scraper_default_city", "Bandung")
     _start_prompt(context, "research")
     await message.reply_text(
         "🔍 <b>Mode Riset Multi-Sumber</b>\n\n"
         f"Kirim 1 sampai {max_batch} nama tempat/kuliner/produk (1 per baris).\n"
-        f"Kota default: <b>{html.escape(default_city)}</b>.\n\n"
+        "Lokasi mengikuti teks yang kamu kirim; tidak ada kota default.\n\n"
         "<b>Contoh:</b>\n"
         "<code>BMB Canteen</code>\n"
         "<code>Jakarta | Kopi Tuku</code>\n"
@@ -227,11 +226,16 @@ async def _run_research_flow(
         await message.reply_text("❌ Layanan web scraper sedang tidak tersedia.")
         return
 
-    default_city = context.application.bot_data.get("scraper_default_city", getattr(service, "default_city", "Bandung"))
     max_batch = max(1, int(context.application.bot_data.get("scraper_max_batch_targets", 5)))
     total_timeout = float(context.application.bot_data.get("scraper_total_timeout", 90))
 
-    city, targets = parse_research_input(raw_input, default_city=default_city)
+    # Place searches are opaque queries, not the batch/city syntax of /riset.
+    # In particular, preserve pipes, newlines, and location words verbatim.
+    if place_search:
+        city, targets = "", [raw_input.strip()] if raw_input.strip() else []
+    else:
+        city, targets = parse_research_input(raw_input)
+    location_suffix = f" ({html.escape(city)})" if city else ""
     if not targets:
         await message.reply_text(
             "⚠️ Target riset kosong. Gunakan <code>/riset Nama Tempat</code> atau <code>/riset Kota | Nama Tempat</code>.",
@@ -252,7 +256,7 @@ async def _run_research_flow(
 
     active_chats.add(chat_id)
     status = await message.reply_text(
-        f"⏳ Memulai riset untuk <b>{len(targets)}</b> target ({html.escape(city)})...{truncated_note}",
+        f"⏳ Memulai riset untuk <b>{len(targets)}</b> target{location_suffix}...{truncated_note}",
         parse_mode=ParseMode.HTML,
     )
 
@@ -264,7 +268,7 @@ async def _run_research_flow(
                 if len(targets) > 1:
                     try:
                         await status.edit_text(
-                            f"🔍 [{idx}/{len(targets)}] Meriset <b>{html.escape(target)}</b> ({html.escape(city)})...",
+                            f"🔍 [{idx}/{len(targets)}] Meriset <b>{html.escape(target)}</b>{location_suffix}...",
                             parse_mode=ParseMode.HTML,
                         )
                     except TelegramError:
@@ -285,7 +289,8 @@ async def _run_research_flow(
 
         blocks: list[str] = []
         if records:
-            heading = f"🔎 <b>Hasil Riset ({html.escape(city)})</b>"
+            heading = (f"🔎 <b>Hasil pencarian:</b> {html.escape(raw_input.strip())}"
+                       if place_search else f"🔎 <b>Hasil Riset{location_suffix}</b>")
             blocks.append(heading)
             if place_search:
                 blocks.append(
@@ -448,11 +453,7 @@ async def scrape_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if is_web_url(raw_body):
         await _run_direct_scrape_flow(update, context, raw_body)
     else:
-        target, city = parse_place_query(
-            raw_body,
-            default_city=context.application.bot_data.get("scraper_default_city", "Bandung"),
-        )
-        await _run_research_flow(update, context, f"{city} | {target}", place_search=True)
+        await _run_research_flow(update, context, raw_body, place_search=True)
 
 
 async def scrape_history_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -639,11 +640,7 @@ async def handle_scraper_prompt(update: Update, context: ContextTypes.DEFAULT_TY
     if mode == "direct" and is_web_url(text):
         await _run_direct_scrape_flow(update, context, text)
     elif mode == "direct":
-        target, city = parse_place_query(
-            text,
-            default_city=context.application.bot_data.get("scraper_default_city", "Bandung"),
-        )
-        await _run_research_flow(update, context, f"{city} | {target}", place_search=True)
+        await _run_research_flow(update, context, text, place_search=True)
     else:
         await _run_research_flow(update, context, text)
     return True

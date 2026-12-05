@@ -80,7 +80,13 @@ pada halaman terkait; halaman daftar atau yang gagal dibaca ditandai sebagai ref
 Data tidak digabung antar-tempat, tetapi relevansi lokasi dan keterkiniannya belum terjamin.
 Rating berasal dari situs sumber, bukan otomatis Google. Tautan Maps hanya membuka pencarian,
 bukan konfirmasi lokasi. Jika mesin pencari memblokir akses, bot melaporkan kegagalan tanpa melewati CAPTCHA.
-Jika lokasi tidak ditulis, `SCRAPER_DEFAULT_CITY` digunakan. `/riset` tetap untuk riset topik/nama spesifik.
+`/scrape` memakai seluruh teks perintah sebagai kueri, tanpa memotong lokasi atau
+menambahkan kota default. Contoh: `/scrape kuliner di margonda depok` mencari
+`kuliner di margonda depok`; `/scrape coffee shop di Tokyo` mencari sesuai teks itu.
+Tanpa lokasi, pencarian tetap umum. Aturan ini juga berlaku untuk input lewat tombol.
+Pengaturan lama `SCRAPER_DEFAULT_CITY` tidak lagi disisipkan ke kueri.
+`/riset` tetap untuk riset topik/nama spesifik, tanpa kota default; tambahkan konteks
+secara eksplisit dengan `/riset Depok | Nama Tempat` atau format `kota: Depok`.
 
 ### Penggunaan di Termux
 

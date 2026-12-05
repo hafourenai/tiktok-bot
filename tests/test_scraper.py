@@ -307,7 +307,7 @@ async def test_service_research_target_consolidates_and_tolerates_partial_page_f
     orig_async_client = httpx.AsyncClient
     with patch("src.scraper.security.resolve_host_ips", AsyncMock(return_value=["93.184.216.34"])), \
          patch("src.scraper.service.httpx.AsyncClient", lambda **kw: orig_async_client(transport=httpx.MockTransport(transport_handler), **kw)):
-        record = await service.research_target("Braga Cafe")
+        record = await service.research_target("Braga Cafe", city_context="Bandung")
 
     assert record.id is not None
     assert record.target_name == "Braga Cafe"
@@ -378,6 +378,7 @@ def test_parse_place_query_and_url_detection():
 
 
 def test_parse_research_input_formats():
+    assert parse_research_input("kuliner di margonda depok") == ("", ["kuliner di margonda depok"])
     assert parse_research_input("BMB Canteen", "Bandung") == ("Bandung", ["BMB Canteen"])
     assert parse_research_input("Jakarta | Kopi Tuku", "Bandung") == ("Jakarta", ["Kopi Tuku"])
     assert parse_research_input("kota: Yogyakarta\nGudeg Yu Djum\nTempo Gelato\ngudeg yu djum", "Bandung") == (
@@ -494,7 +495,7 @@ async def test_riset_and_scrape_handlers_and_export_clear_flow(tmp_path):
     # /scrape also accepts a free-form place query and keeps it out of the direct URL path.
     update.effective_message.text = "/scrape tempat makan sekitaran Depok"
     await scrape_command(update, context)
-    service.search_places.assert_awaited_once_with("tempat makan", "Depok")
+    service.search_places.assert_awaited_once_with("tempat makan sekitaran Depok", "")
     assert service.scrape_direct_url.await_count == 1
 
     # /scrape_history
